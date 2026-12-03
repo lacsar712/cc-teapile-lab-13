@@ -41,6 +41,15 @@ def readiness_from_snapshot(snap: dict[str, Any]) -> dict[str, Any]:
     turn_ok, turn_msg = can_open_turn(pile_st) if pile_st else (False, "无渥堆批")
     checks.append({"code": "open_turn", "title": "可否开翻堆", "ok": turn_ok, "detail": turn_msg})
 
+    revert = snap.get("revert") or {}
+    revert_ok = bool(revert.get("can_revert", False))
+    checks.append({
+        "code": "revert_official",
+        "title": "可否回退渥堆中",
+        "ok": revert_ok,
+        "detail": str(revert.get("reason") or ("已出堆禁回退渥堆中" if snap.get("outbound") else "非出堆态；正式渥堆档维持在渥堆中")),
+    })
+
     moist_ok, moist_msg = can_draw_moisture(_st(climate))
     checks.append({"code": "draw_moisture", "title": "可否抽水分", "ok": moist_ok, "detail": moist_msg})
 

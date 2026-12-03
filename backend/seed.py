@@ -5,8 +5,10 @@ from db import connect, ensure_db, now_iso
 
 def seed_data() -> None:
     ensure_db()
+    from services.outbound import materialize_seals
     with connect() as conn:
         if conn.execute("SELECT COUNT(*) AS c FROM leaf_intake").fetchone()["c"]:
+            materialize_seals()  # 已出堆批补压物化包（拒回刷，幂等）
             return
         ts = now_iso()
         leaves = [
@@ -90,6 +92,7 @@ def seed_data() -> None:
             ("DS-02", "PILE-景迈03", 0.0, "待干仓", "退堆旁路样例", "seed", ts, ts),
         )
         conn.commit()
+    materialize_seals()
 
 
 def seed_status_counts() -> dict[str, int]:

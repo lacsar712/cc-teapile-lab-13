@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS blend_seal(
   blend_no TEXT NOT NULL, pile_no TEXT NOT NULL, judge_no TEXT NOT NULL,
   status TEXT NOT NULL, note TEXT, actor TEXT, created_at TEXT, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS outbound_seal(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pile_no TEXT UNIQUE NOT NULL,
+  intake_no TEXT,
+  sealed_status TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  note TEXT, actor TEXT, created_at TEXT, updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS audit_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   table_name TEXT, row_id INTEGER, action TEXT, detail TEXT, actor TEXT, created_at TEXT

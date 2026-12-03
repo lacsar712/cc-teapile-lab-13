@@ -50,7 +50,24 @@ def create_app() -> Bottle:
     @app.get("/api/gate/snapshot")
     def api_snapshot():
         require_login()
-        return pile_gate.snapshot(request.query.get("pile_no") or "")
+        return pile_gate.snapshot(request.query.getunicode("pile_no") or "")
+
+    @app.get("/api/gate/revert-detail")
+    def api_revert_detail():
+        require_login()
+        return pile_gate.revert_detail(request.query.getunicode("pile_no") or "")
+
+    @app.get("/api/gate/revert-candidates")
+    def api_revert_candidates():
+        require_login()
+        from services import pile_svc as svc
+        return svc.revert_candidates()
+
+    @app.get("/api/gate/revert-ledger")
+    def api_revert_ledger():
+        require_login()
+        from services import store_svc as svc
+        return svc.revert_ledger()
 
     @app.get("/api/gate/triage")
     def api_triage():
@@ -104,6 +121,17 @@ def create_app() -> Bottle:
         require_login()
         from services import pile_svc as svc
         return {"items": svc.list_items()}
+
+    @app.post("/api/piles/<item_id:int>/revert")
+    def api_revert_piles(item_id):
+        u = require_write()
+        from services import pile_svc as svc
+        try:
+            item = svc.revert_to_official(item_id, u["username"])
+        except ValueError as e:
+            response.status = 400
+            return {"error": str(e)}
+        return {"item": item}
 
     @app.get("/api/piles/summary")
     def api_sum_piles():

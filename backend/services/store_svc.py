@@ -5,6 +5,51 @@ from __future__ import annotations
 from typing import Any
 
 from db import audit, connect, now_iso
+from services.outbound import REVERT_REASON, SEALED_STATUS, is_sealed, sealed_nos
+
+
+def outbound_state(pile_no: str) -> dict[str, Any]:
+    """干仓态对出堆：已出堆批回退一律不许，拒因亮在干仓详情。"""
+    with connect() as conn:
+        pile = conn.execute(
+            "SELECT * FROM pile_batch WHERE pile_no=? ORDER BY id DESC LIMIT 1", (pile_no,)
+        ).fetchone()
+        sealed = is_sealed(conn, pile_no)
+        store = conn.execute(
+            "SELECT * FROM dry_store WHERE pile_no=? ORDER BY id DESC LIMIT 1", (pile_no,)
+        ).fetchone()
+    status = str(pile["status"]) if pile else None
+    outbound = bool(sealed or status == SEALED_STATUS)
+    return {
+        "pile_no": pile_no,
+        "status": status,
+        "outbound": outbound,
+        "revert_allowed": False if outbound else True,
+        "reason": REVERT_REASON if outbound else "非出堆态，可回退渥堆中",
+        "store": dict(store) if store else None,
+    }
+
+
+def revert_ledger() -> dict[str, Any]:
+    """回退对账灯：已出堆一律红，不得涂绿。"""
+    with connect() as conn:
+        piles = conn.execute("SELECT pile_no, status FROM pile_batch ORDER BY id").fetchall()
+        sealed = sealed_nos(conn)
+    items = []
+    for p in piles:
+        outbound = p["pile_no"] in sealed or p["status"] == SEALED_STATUS
+        items.append({
+            "pile_no": p["pile_no"],
+            "status": p["status"],
+            "outbound": outbound,
+            "light": "red" if outbound else "green",
+            "text": REVERT_REASON if outbound else "非出堆态，可回退渥堆中",
+        })
+    return {
+        "count": len(items),
+        "outbound_green_count": sum(1 for i in items if i["outbound"] and i["light"] != "red"),
+        "items": items,
+    }
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:

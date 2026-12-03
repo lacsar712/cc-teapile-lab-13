@@ -7,6 +7,16 @@
     TP.renderTable(document.getElementById("data-table"), rows.items || [], ["id", "status", "note"]);
     const sum = await TP.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
+    await renderRevertLedger();
+  }
+  async function renderRevertLedger() {
+    const box = document.getElementById("revert-ledger");
+    if (!box) return;
+    const data = await TP.get("/api/gate/revert-ledger");
+    const items = data.items || [];
+    box.innerHTML = '<p class="muted">回退对账灯 · 已出堆一律红，不得涂绿</p><ul class="hint-list">' +
+      items.map(i => `<li><span class="chip ${i.light === "red" ? "warn" : "ok"}">${i.light === "red" ? "红 · 禁回退" : "绿 · 可回退"}</span>` +
+        `${i.pile_no} · ${i.status} · ${i.text}</li>`).join("") + "</ul>";
   }
   function bind() {
     TP.wireChrome();

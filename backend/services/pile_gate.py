@@ -4,10 +4,35 @@ from __future__ import annotations
 from typing import Any
 from db import connect
 from services.ferment_rules import readiness_from_snapshot
+from services.outbound import REVERT_REASON, SEALED_STATUS, is_sealed
 
 
 def _row(conn, sql: str, args: tuple = ()) -> Any:
     return conn.execute(sql, args).fetchone()
+
+
+def _official_count(conn) -> int:
+    return int(conn.execute(
+        "SELECT COUNT(*) AS c FROM pile_batch WHERE status='正式渥堆'"
+    ).fetchone()["c"])
+
+
+def revert_detail(pile_no: str) -> dict[str, Any]:
+    """回退详情：对出堆态，拒因亮在渥堆详情。"""
+    with connect() as conn:
+        pile = _row(conn, "SELECT * FROM pile_batch WHERE pile_no=? ORDER BY id DESC LIMIT 1", (pile_no,))
+        sealed = is_sealed(conn, pile_no)
+        official = _official_count(conn)
+    status = str(pile["status"]) if pile else None
+    outbound = bool(sealed or status == SEALED_STATUS)
+    return {
+        "pile_no": pile_no,
+        "status": status,
+        "outbound": outbound,
+        "can_revert": False if outbound else status != "正式渥堆",
+        "reason": REVERT_REASON if outbound else "非出堆态；正式渥堆档维持在渥堆中",
+        "official_count": official,
+    }
 
 
 def snapshot(pile_no: str) -> dict[str, Any]:
@@ -29,6 +54,7 @@ def snapshot(pile_no: str) -> dict[str, Any]:
         turn_count = conn.execute(
             "SELECT COUNT(*) AS c FROM turn_log WHERE pile_no=? AND status='已翻'", (pile_no,)
         ).fetchone()["c"]
+        sealed = is_sealed(conn, pile_no)
     snap = {
         "pile_no": pile_no,
         "intake": dict(intake) if intake else None,
@@ -40,6 +66,14 @@ def snapshot(pile_no: str) -> dict[str, Any]:
         "store": dict(store) if store else None,
         "blend": dict(blend) if blend else None,
         "turn_count": int(turn_count or 0),
+    }
+    pile_status = str(pile["status"]) if pile else None
+    outbound = bool(sealed or pile_status == SEALED_STATUS)
+    snap["outbound"] = outbound
+    snap["revert"] = {
+        "can_revert": False if outbound else pile_status != "正式渥堆",
+        "status": pile_status,
+        "reason": REVERT_REASON if outbound else "非出堆态；正式渥堆档维持在渥堆中",
     }
     snap["readiness"] = readiness_from_snapshot(snap)
     return snap
@@ -86,6 +120,9 @@ def board() -> dict[str, Any]:
         cards.append({
             "pile_no": p["pile_no"],
             "status": p["status"],
+            "outbound": snap["outbound"],
+            "revert_light": "red" if snap["revert"]["can_revert"] is False else "green",
+            "revert_reason": snap["revert"]["reason"],
             "blocked_count": snap["readiness"]["blocked_count"],
             "summary_zh": snap["readiness"]["summary_zh"],
         })

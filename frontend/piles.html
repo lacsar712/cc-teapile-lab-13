@@ -45,6 +45,16 @@
       <div id="readiness-box" class="muted" style="margin-top:10px"></div>
     </section>
     <section class="card">
+      <h2>回退渥堆中（仅拦已出堆）</h2>
+      <p class="muted">回退集合只列已出堆外；已出堆一律拒回退，拒因亮在下方详情。</p>
+      <div class="row">
+        <label>渥堆批号<input id="rev-pile" placeholder="例如 PILE-勐海01" /></label>
+        <button type="button" id="btn-rev-detail">看回退详情</button>
+      </div>
+      <pre id="rev-detail" class="mono"></pre>
+      <div id="rev-candidates" class="muted">加载回退集合…</div>
+    </section>
+    <section class="card">
       <h2>阻断队列（只读）</h2>
       <div id="triage-hint" class="muted">加载中…</div>
     </section>

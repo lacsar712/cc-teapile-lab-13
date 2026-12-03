@@ -5,12 +5,39 @@ from __future__ import annotations
 from typing import Any
 
 from db import audit, connect, now_iso
+from services.outbound import (
+    REVERT_REASON,
+    SEALED_STATUS,
+    seal_within_conn,
+    sealed_nos,
+)
+
+
+def _guard_pile_write(conn, pile_no: str | None, new_status: str) -> None:
+    """已出堆禁回退渥堆中：同事务联剔，物化包与末条状态双证。"""
+    if new_status == "正式渥堆":
+        if pile_no and (conn.execute(
+            "SELECT 1 FROM outbound_seal WHERE pile_no=?", (pile_no,)
+        ).fetchone() is not None):
+            raise ValueError(REVERT_REASON)
+        last = conn.execute(
+            "SELECT status FROM pile_batch WHERE pile_no=? ORDER BY id DESC LIMIT 1", (pile_no,)
+        ).fetchone() if pile_no else None
+        if last and last["status"] == SEALED_STATUS:
+            raise ValueError(REVERT_REASON)
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM pile_batch ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
+        sealed = sealed_nos(conn)
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["outbound"] = item["pile_no"] in sealed or item["status"] == SEALED_STATUS
+        item["phase"] = SEALED_STATUS if item["outbound"] else "渥堆中"
+        out.append(item)
+    return out
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
@@ -42,12 +69,16 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _guard_pile_write(conn, data.get("pile_no"), str(data.get("status") or ""))
         cur = conn.execute(
             "INSERT INTO pile_batch (" + ", ".join(cols) + ") VALUES (" + ph + ")",
             values,
         )
-        conn.commit()
         item_id = int(cur.lastrowid)
+        if data.get("status") == SEALED_STATUS:
+            seal_within_conn(conn, str(data["pile_no"]), data.get("intake_no"), SEALED_STATUS, actor)
+        conn.commit()
     audit("pile_batch", item_id, "create", "渥堆批写入", actor)
     item = get_item(item_id)
     if not item:
@@ -64,16 +95,50 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     if not old:
         raise ValueError("记录不存在")
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _guard_pile_write(conn, old.get("pile_no"), status)
         conn.execute(
             "UPDATE pile_batch SET status=?, updated_at=? WHERE id=?",
             (status, now_iso(), item_id),
         )
+        if status == SEALED_STATUS:
+            seal_within_conn(conn, str(old.get("pile_no")), old.get("intake_no"), status, actor)
         conn.commit()
     audit("pile_batch", item_id, "status", transition_note("pile_batch", str(old.get("status")), status), actor)
     item = get_item(item_id)
     if not item:
         raise ValueError("记录不存在")
     return item
+
+
+def revert_to_official(item_id: int, actor: str) -> dict[str, Any]:
+    """回退渥堆中写口：一律走本函数，已出堆在事务内联剔拒绝。"""
+    old = get_item(item_id)
+    if not old:
+        raise ValueError("记录不存在")
+    if old.get("status") == SEALED_STATUS:
+        raise ValueError(REVERT_REASON)
+    return update_status(item_id, "正式渥堆", actor)
+
+
+def revert_candidates() -> dict[str, Any]:
+    """回退页读的可回退集合：已出堆外，旁列已出堆供核对。"""
+    rows = list_items(500)
+    items = [
+        r for r in rows
+        if (not r.get("outbound")) and r.get("status") != "正式渥堆"
+    ]
+    excluded = [r for r in rows if r.get("outbound")]
+    return {
+        "items": [
+            {"id": r["id"], "pile_no": r["pile_no"], "status": r["status"], "outbound": False}
+            for r in items
+        ],
+        "excluded_outbound": [
+            {"id": r["id"], "pile_no": r["pile_no"], "status": r["status"], "reason": REVERT_REASON}
+            for r in excluded
+        ],
+    }
 
 
 def search_keyword(kw: str) -> list[dict[str, Any]]:
@@ -90,7 +155,15 @@ def summarize() -> dict[str, Any]:
     for r in rows:
         st = str(r.get("status") or "未知")
         by[st] = by.get(st, 0) + 1
-    return {"title": "渥堆批", "total": len(rows), "by_status": by}
+    official = sum(1 for r in rows if str(r.get("status") or "") == "正式渥堆")
+    outbound = sum(1 for r in rows if r.get("outbound"))
+    return {
+        "title": "渥堆批",
+        "total": len(rows),
+        "by_status": by,
+        "official_count": official,
+        "outbound_count": outbound,
+    }
 
 
 def page_bundle() -> dict[str, Any]:
